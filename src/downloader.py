@@ -1,34 +1,36 @@
+# from pprint import pprint
+import logging
 from datetime import date
 from http.cookiejar import MozillaCookieJar
 from pathlib import Path
-# from pprint import pprint
 
-import logging
 import requests
 
+logger = logging.getLogger(__name__)
 
 DOCKER_CLOUD = "/nyt/cloud"
 DOCKER_OUTPUT_ROOT_FOLDER = "/nyt/output"
 
 DEBUG = False
-
+TIMEOUT = 30
 
 if DEBUG:
     logging.basicConfig(level=logging.DEBUG)
 
 
-puzzles_endpoint = "https://www.nytimes.com/svc/crosswords/v3/puzzles.json"
+puzzle_info_url_format = (
+    "https://www.nytimes.com/svc/crosswords/v6/puzzle/daily/%s.json"
+)
 # puzzle_print_url_format = "https://www.nytimes.com/svc/crosswords/v2/puzzle/print/%s.pdf"
 puzzle_url_format = "https://www.nytimes.com/svc/crosswords/v2/puzzle/%s.pdf"
 
 
-def download(cookies_path: str = "cookies/cookies.txt"):
+def download(
+    target_date: date | None = None, cookies_path: str = "cookies/cookies.txt"
+):
     # params = {}
     # out_dir = f"{date.today().year}/{date.today().month}"
     Path(DOCKER_OUTPUT_ROOT_FOLDER).mkdir(parents=True, exist_ok=True)
-
-    response = requests.get(puzzles_endpoint).json()["results"]
-    logging.debug(f"{response[0]=}")
 
     with requests.Session() as session:
         # Initiate session
@@ -37,40 +39,42 @@ def download(cookies_path: str = "cookies/cookies.txt"):
         session.cookies = cookies
 
         # Set target date
-        filename = date.today().strftime("%Y-%m-%d")
-        logging.debug(f"{filename=}")
+        target_date = target_date or date.today()
+        filename = target_date.strftime("%Y-%m-%d")
+        logger.debug(f"{filename=}")
 
-        # Check puzzle publication
-        if response:
-            if response[0]["print_date"] == filename:
-                puzzle_id = response[0]["puzzle_id"]
-                logging.debug(f"{puzzle_id=}")
-            else:
-                print(f"Current puzzle is {response[0]['print_date']}. Check again later.")
-                exit()
-        else:
-            print("No valid response received from JSON.")
-            exit()
+        # Look up puzzle ID; NYT returns 404 until puzzle is published
+        info = session.get(puzzle_info_url_format % filename, timeout=TIMEOUT)
+        if info.status_code == 404:
+            print(f"Puzzle for {filename} is not available. Check again later.")
+            return
+        if info.status_code != 200:
+            print(f"Request error (puzzle lookup, HTTP {info.status_code}).")
+            return
+        puzzle_id = info.json()["id"]
+        logger.debug(f"{puzzle_id=}")
 
         # Set target file URL
         source_filename = puzzle_url_format % puzzle_id
-        logging.debug(f"{source_filename=}")
+        logger.debug(f"{source_filename=}")
 
         # Set destination path and check for existing
         dest_path = f"{DOCKER_OUTPUT_ROOT_FOLDER}/{filename}.pdf"
         if Path(dest_path).exists():
             print(f"{dest_path} already downloaded.")
-            exit()
+            return
         elif Path(f"{DOCKER_CLOUD}/{filename}.pdf").exists():
             print("Already in cloud.")
-        elif Path(f"{DOCKER_CLOUD}/{date.today().strftime('%Y-%m')}/{filename}.pdf").exists():
+        elif Path(
+            f"{DOCKER_CLOUD}/{target_date.strftime('%Y-%m')}/{filename}.pdf"
+        ).exists():
             print("Already in cloud and sorted.")
-            exit()
+            return
 
         # Download the puzzle file
-        puzzle = session.get(source_filename)
+        puzzle = session.get(source_filename, timeout=TIMEOUT)
         if puzzle.status_code != 200:
-            print("Request error.")
+            print(f"Request error (PDF download, HTTP {puzzle.status_code}).")
         else:
             # print(dest_path)
             Path(dest_path).write_bytes(puzzle.content)
