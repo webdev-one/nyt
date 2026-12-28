@@ -1,4 +1,4 @@
-FROM python:slim AS build
+FROM python:3.13-slim AS build
 WORKDIR /nyt
 
 # Install the application dependencies
