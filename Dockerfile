@@ -12,6 +12,4 @@ COPY src/ src/
 RUN useradd dockeruser
 USER dockeruser
 
-VOLUME /nyt
-
 CMD ["python3", "/nyt/src/main.py"]

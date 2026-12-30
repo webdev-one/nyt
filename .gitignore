@@ -5,6 +5,7 @@
 
 # Cookies
 *cookies.txt
+*cookies.bak
 # Download/output directory
 output/
 # Docker items
